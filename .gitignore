@@ -1,0 +1,32 @@
+# Maven, IDEs and runtime output
+target/
+*.class
+*.iml
+.idea/
+.vscode/
+.settings/
+.classpath
+.project
+logs/
+*.log
+*.hprof
+.DS_Store
+Thumbs.db
+
+# Local tools, credentials and learning materials
+/.local/
+private-notes/
+.env
+.env.*
+**/application-local.yml
+**/application-local.yaml
+**/application-local.properties
+*.pem
+*.key
+*.p12
+*.jks
+
+# Local collaboration
+AGENTS.md
+.agents/
+.claude/
