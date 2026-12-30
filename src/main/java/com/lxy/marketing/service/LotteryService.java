@@ -49,13 +49,13 @@ public class LotteryService {
 
     // 用户数据由服务端提供。历史次数只统计该用户在本策略下已完成的抽奖，不含本次。
     @Transactional(readOnly = true)
-    public LotteryRuleResult drawWithRules(Long strategyId, boolean blacklisted, long consumedPoints, int historyCount) {
+    public LotteryRuleResult drawWithRules(Long strategyId, boolean blacklisted, long consumedPoints, long historyCount) {
         return drawWithRules(strategyId, blacklisted, consumedPoints, historyCount,
                 bound -> ThreadLocalRandom.current().nextLong(bound));
     }
 
     LotteryRuleResult drawWithRules(Long strategyId, boolean blacklisted, long consumedPoints,
-                                    int historyCount, LongUnaryOperator randomBelow) {
+                                    long historyCount, LongUnaryOperator randomBelow) {
         if (consumedPoints < 0 || historyCount < 0) {
             throw new IllegalArgumentException("累计消费积分和历史抽奖次数不能为负数");
         }
@@ -64,20 +64,20 @@ public class LotteryService {
         // 分档可能排除兜底奖品，所以先在原始奖池中找到它。
         LotteryPrize fallback = requireFallbackPrize(strategy, prizes);
         if (blacklisted) {
-            return new LotteryRuleResult(null, fallback, ResultReason.BLACKLIST);
+            return new LotteryRuleResult(null, fallback, fallback, ResultReason.BLACKLIST);
         }
 
         List<LotteryPrize> pool = filterByPoints(strategyId, consumedPoints, prizes);
         if (pool.isEmpty()) {
-            return new LotteryRuleResult(null, fallback, ResultReason.EMPTY_POOL);
+            return new LotteryRuleResult(null, fallback, fallback, ResultReason.EMPTY_POOL);
         }
 
         // 先按分档后的权重抽一次，再检查解锁条件，未解锁时不重抽。
         LotteryPrize candidate = WeightedPrizePicker.pick(pool, randomBelow);
         if (historyCount < candidate.getUnlockCount()) {
-            return new LotteryRuleResult(candidate, fallback, ResultReason.NOT_UNLOCKED);
+            return new LotteryRuleResult(candidate, fallback, fallback, ResultReason.NOT_UNLOCKED);
         }
-        return new LotteryRuleResult(candidate, candidate, ResultReason.NORMAL);
+        return new LotteryRuleResult(candidate, candidate, fallback, ResultReason.NORMAL);
     }
 
     private LotteryPrize requireFallbackPrize(LotteryStrategy strategy, List<LotteryPrize> prizes) {

@@ -58,6 +58,26 @@ class LotteryMapperTest {
     }
 
     @Test
+    void deductsLastUnitOnlyOnce() {
+        jdbc.update("UPDATE lottery_prize SET remaining_stock = 1 WHERE id = 2");
+        assertThat(prizeMapper.deductStock(1002L, 2L)).isOne();
+        assertThat(prizeMapper.deductStock(1002L, 2L)).isZero();
+        assertThat(jdbc.queryForObject("SELECT remaining_stock FROM lottery_prize WHERE id = 2", Integer.class))
+                .isZero();
+    }
+
+    @Test
+    void skipsUnlimitedDisabledAndOtherStrategyPrizes() {
+        jdbc.update("UPDATE lottery_prize SET remaining_stock = 3 WHERE id = 2");
+        assertThat(prizeMapper.deductStock(1002L, 1L)).isZero();
+        assertThat(prizeMapper.deductStock(999L, 2L)).isZero();
+        jdbc.update("UPDATE lottery_prize SET enabled = 0 WHERE id = 2");
+        assertThat(prizeMapper.deductStock(1002L, 2L)).isZero();
+        assertThat(jdbc.queryForObject("SELECT remaining_stock FROM lottery_prize WHERE id = 2", Integer.class))
+                .isEqualTo(3);
+    }
+
+    @Test
     void distinguishesMissingStrategyFromDisabledStrategy() {
         jdbc.update("INSERT INTO lottery_strategy (id, name, enabled, fallback_prize_id) " +
                 "VALUES (-1, '已关闭的测试策略', 0, -11)");
