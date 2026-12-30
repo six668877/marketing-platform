@@ -24,13 +24,7 @@ public class LotteryService {
 
     @Transactional(readOnly = true)
     public LotteryStrategyResponse queryStrategyWithPrizes(Long strategyId) {
-        LotteryStrategy strategy = strategyMapper.selectById(strategyId);
-        if (strategy == null) {
-            throw new StrategyNotFoundException();
-        }
-        if (!strategy.isEnabled()) {
-            throw new StrategyDisabledException();
-        }
+        LotteryStrategy strategy = requireEnabledStrategy(strategyId);
 
         List<PrizeItem> items = new ArrayList<>();
         for (LotteryPrize prize : prizeMapper.selectEnabledByStrategyId(strategyId)) {
@@ -39,6 +33,25 @@ public class LotteryService {
             items.add(new PrizeItem(prize.getId(), prize.getName(), prize.getUnlockCount(), soldOut));
         }
         return new LotteryStrategyResponse(strategy.getId(), strategy.getName(), items);
+    }
+
+    // 只抽取候选奖品，解锁、库存和最终发奖由后续步骤处理。
+    @Transactional(readOnly = true)
+    public LotteryPrize drawCandidate(Long strategyId) {
+        requireEnabledStrategy(strategyId);
+        List<LotteryPrize> prizes = prizeMapper.selectEnabledByStrategyId(strategyId);
+        return WeightedPrizePicker.pick(prizes);
+    }
+
+    private LotteryStrategy requireEnabledStrategy(Long strategyId) {
+        LotteryStrategy strategy = strategyMapper.selectById(strategyId);
+        if (strategy == null) {
+            throw new StrategyNotFoundException();
+        }
+        if (!strategy.isEnabled()) {
+            throw new StrategyDisabledException();
+        }
+        return strategy;
     }
 
     public static class StrategyNotFoundException extends RuntimeException {
