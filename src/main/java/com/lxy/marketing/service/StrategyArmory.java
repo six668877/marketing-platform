@@ -1,11 +1,13 @@
 package com.lxy.marketing.service;
 
 import com.lxy.marketing.entity.LotteryPrize;
+import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** 一个策略一次发布全部档位。只保存有序的奖品 ID、权重和概率表。 */
+@Component
 final class StrategyArmory {
     private final ConcurrentHashMap<Long, Snapshot> snapshots = new ConcurrentHashMap<>();
 

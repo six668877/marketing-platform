@@ -8,6 +8,7 @@ import com.lxy.marketing.entity.LotteryPrize;
 import com.lxy.marketing.entity.LotteryStrategy;
 import com.lxy.marketing.mapper.LotteryPrizeMapper;
 import com.lxy.marketing.mapper.LotteryStrategyMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,11 +21,24 @@ import java.util.function.LongUnaryOperator;
 public class LotteryService {
     private final LotteryStrategyMapper strategyMapper;
     private final LotteryPrizeMapper prizeMapper;
-    private final StrategyArmory armory = new StrategyArmory();
+    private final StrategyArmory armory;
+    private final PreDrawRuleChain preDrawChain;
 
     public LotteryService(LotteryStrategyMapper strategyMapper, LotteryPrizeMapper prizeMapper) {
+        this(strategyMapper, prizeMapper, new StrategyArmory());
+    }
+
+    private LotteryService(LotteryStrategyMapper strategyMapper, LotteryPrizeMapper prizeMapper, StrategyArmory armory) {
+        this(strategyMapper, prizeMapper, armory, PreDrawRuleChain.defaults(armory));
+    }
+
+    @Autowired
+    LotteryService(LotteryStrategyMapper strategyMapper, LotteryPrizeMapper prizeMapper,
+                   StrategyArmory armory, PreDrawRuleChain preDrawChain) {
         this.strategyMapper = strategyMapper;
         this.prizeMapper = prizeMapper;
+        this.armory = armory;
+        this.preDrawChain = preDrawChain;
     }
 
     @Transactional(readOnly = true)
@@ -67,17 +81,21 @@ public class LotteryService {
         List<LotteryPrize> prizes = prizeMapper.selectEnabledByStrategyId(strategyId);
         // 分档可能排除兜底奖品，所以先在原始奖池中找到它。
         LotteryPrize fallback = requireFallbackPrize(strategy, prizes);
-        if (blacklisted) {
-            return new LotteryRuleResult(null, fallback, fallback, ResultReason.BLACKLIST);
+        PreDrawContext context = new PreDrawContext(strategyId, blacklisted, consumedPoints, prizes,
+                beforeQuery, randomBelow);
+        switch (preDrawChain.execute(context)) {
+            case BLACKLIST:
+                return new LotteryRuleResult(null, fallback, fallback, ResultReason.BLACKLIST);
+            case EMPTY_POOL:
+                return new LotteryRuleResult(null, fallback, fallback, ResultReason.EMPTY_POOL);
+            case CANDIDATE_READY:
+                break;
+            default:
+                throw new IllegalStateException("前置规则未结束");
         }
 
-        ProbabilityTable table = armory.assemble(strategyId, prizes, beforeQuery).tableFor(consumedPoints);
-        if (table.isEmpty()) {
-            return new LotteryRuleResult(null, fallback, fallback, ResultReason.EMPTY_POOL);
-        }
-
-        // 先按分档后的权重抽一次，再检查解锁条件，未解锁时不重抽。
-        LotteryPrize candidate = WeightedPrizePicker.pick(prizes, table, randomBelow);
+        // 所有档位共用解锁判断，库存仍由抽奖事务统一扣减。
+        LotteryPrize candidate = context.candidatePrize();
         if (historyCount < candidate.getUnlockCount()) {
             return new LotteryRuleResult(candidate, fallback, fallback, ResultReason.NOT_UNLOCKED);
         }
