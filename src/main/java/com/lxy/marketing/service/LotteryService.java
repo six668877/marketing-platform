@@ -20,6 +20,7 @@ import java.util.function.LongUnaryOperator;
 public class LotteryService {
     private final LotteryStrategyMapper strategyMapper;
     private final LotteryPrizeMapper prizeMapper;
+    private final StrategyArmory armory = new StrategyArmory();
 
     public LotteryService(LotteryStrategyMapper strategyMapper, LotteryPrizeMapper prizeMapper) {
         this.strategyMapper = strategyMapper;
@@ -42,9 +43,11 @@ public class LotteryService {
     // 只抽取候选奖品，解锁、库存和最终发奖由后续步骤处理。
     @Transactional(readOnly = true)
     public LotteryPrize drawCandidate(Long strategyId) {
+        StrategyArmory.Snapshot beforeQuery = armory.current(strategyId);
         requireEnabledStrategy(strategyId);
         List<LotteryPrize> prizes = prizeMapper.selectEnabledByStrategyId(strategyId);
-        return WeightedPrizePicker.pick(prizes);
+        ProbabilityTable table = armory.assemble(strategyId, prizes, beforeQuery).tableFor(0);
+        return WeightedPrizePicker.pick(prizes, table, ThreadLocalRandom.current()::nextLong);
     }
 
     // 用户数据由服务端提供。历史次数只统计该用户在本策略下已完成的抽奖，不含本次。
@@ -59,6 +62,7 @@ public class LotteryService {
         if (consumedPoints < 0 || historyCount < 0) {
             throw new IllegalArgumentException("累计消费积分和历史抽奖次数不能为负数");
         }
+        StrategyArmory.Snapshot beforeQuery = armory.current(strategyId);
         LotteryStrategy strategy = requireEnabledStrategy(strategyId);
         List<LotteryPrize> prizes = prizeMapper.selectEnabledByStrategyId(strategyId);
         // 分档可能排除兜底奖品，所以先在原始奖池中找到它。
@@ -67,13 +71,13 @@ public class LotteryService {
             return new LotteryRuleResult(null, fallback, fallback, ResultReason.BLACKLIST);
         }
 
-        List<LotteryPrize> pool = filterByPoints(strategyId, consumedPoints, prizes);
-        if (pool.isEmpty()) {
+        ProbabilityTable table = armory.assemble(strategyId, prizes, beforeQuery).tableFor(consumedPoints);
+        if (table.isEmpty()) {
             return new LotteryRuleResult(null, fallback, fallback, ResultReason.EMPTY_POOL);
         }
 
         // 先按分档后的权重抽一次，再检查解锁条件，未解锁时不重抽。
-        LotteryPrize candidate = WeightedPrizePicker.pick(pool, randomBelow);
+        LotteryPrize candidate = WeightedPrizePicker.pick(prizes, table, randomBelow);
         if (historyCount < candidate.getUnlockCount()) {
             return new LotteryRuleResult(candidate, fallback, fallback, ResultReason.NOT_UNLOCKED);
         }
@@ -92,22 +96,6 @@ public class LotteryService {
             }
         }
         throw new IllegalStateException("策略 " + strategy.getId() + " 缺少可用的兜底奖品");
-    }
-
-    private List<LotteryPrize> filterByPoints(long strategyId, long consumedPoints, List<LotteryPrize> prizes) {
-        if (strategyId != 1002L || consumedPoints < 1000) {
-            return prizes;
-        }
-        List<LotteryPrize> pool = new ArrayList<>();
-        for (LotteryPrize prize : prizes) {
-            long id = prize.getId();
-            if (id == 3 || id == 4 || id == 5) {
-                pool.add(prize);
-            } else if (consumedPoints < 3000 && id == 2) {
-                pool.add(prize);
-            }
-        }
-        return pool;
     }
 
     private LotteryStrategy requireEnabledStrategy(Long strategyId) {
