@@ -1,11 +1,11 @@
 package com.lxy.marketing.service;
 
 import com.lxy.marketing.dto.LotteryRuleResult;
-import com.lxy.marketing.dto.LotteryRuleResult.ResultReason;
 import com.lxy.marketing.entity.LotteryPrize;
 import com.lxy.marketing.entity.LotteryRecord;
 import com.lxy.marketing.mapper.LotteryPrizeMapper;
 import com.lxy.marketing.mapper.LotteryRecordMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,14 +14,20 @@ import java.util.concurrent.ThreadLocalRandom;
 @Service
 public class LotteryDrawTxService {
     private final LotteryRecordMapper records;
-    private final LotteryPrizeMapper prizes;
+    private final RuleTreeEngine ruleTree;
     private final LotteryService lotteryService;
     private final MockUserService users;
 
     public LotteryDrawTxService(LotteryRecordMapper records, LotteryPrizeMapper prizes,
                                 LotteryService lotteryService, MockUserService users) {
+        this(records, lotteryService, users, RuleTreeEngine.defaults(prizes));
+    }
+
+    @Autowired
+    LotteryDrawTxService(LotteryRecordMapper records, LotteryService lotteryService,
+                         MockUserService users, RuleTreeEngine ruleTree) {
         this.records = records;
-        this.prizes = prizes;
+        this.ruleTree = ruleTree;
         this.lotteryService = lotteryService;
         this.users = users;
     }
@@ -29,24 +35,10 @@ public class LotteryDrawTxService {
     @Transactional(rollbackFor = Exception.class)
     public LotteryRecord draw(String requestId, String userId, Long strategyId) {
         long historyCount = records.countByUserIdAndStrategyId(userId, strategyId);
-        LotteryRuleResult result = lotteryService.drawWithRules(strategyId, users.isBlacklisted(userId),
+        LotteryRuleResult evaluated = lotteryService.drawWithRules(strategyId, users.isBlacklisted(userId),
                 users.getConsumedPoints(userId), historyCount);
+        LotteryRuleResult result = ruleTree.settle(strategyId, evaluated, historyCount);
         LotteryPrize prize = result.getFinalPrize();
-        ResultReason reason = result.getResultReason();
-
-        if (prize.getRemainingStock() != null) {
-            int updatedRows = prizes.deductStock(strategyId, prize.getId());
-            if (updatedRows == 0) {
-                Integer stock = prizes.selectRemainingStockForUpdate(strategyId, prize.getId());
-                if (!Integer.valueOf(0).equals(stock)) {
-                    throw new IllegalStateException("库存扣减失败，奖品状态异常");
-                }
-                prize = result.getFallbackPrize();
-                reason = ResultReason.OUT_OF_STOCK;
-            } else if (updatedRows != 1) {
-                throw new IllegalStateException("库存扣减行数异常");
-            }
-        }
 
         LotteryRecord record = new LotteryRecord();
         record.setRequestId(requestId);
@@ -56,7 +48,7 @@ public class LotteryDrawTxService {
         record.setCandidatePrizeId(candidate == null ? null : candidate.getId());
         record.setFinalPrizeId(prize.getId());
         record.setRewardAmount(rewardAmount(prize));
-        record.setResultReason(reason.name());
+        record.setResultReason(result.getResultReason().name());
         if (records.insert(record) != 1) {
             throw new IllegalStateException("抽奖记录写入失败");
         }

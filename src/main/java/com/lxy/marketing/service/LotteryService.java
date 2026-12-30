@@ -23,6 +23,7 @@ public class LotteryService {
     private final LotteryPrizeMapper prizeMapper;
     private final StrategyArmory armory;
     private final PreDrawRuleChain preDrawChain;
+    private final RuleTreeEngine ruleTree;
 
     public LotteryService(LotteryStrategyMapper strategyMapper, LotteryPrizeMapper prizeMapper) {
         this(strategyMapper, prizeMapper, new StrategyArmory());
@@ -32,13 +33,19 @@ public class LotteryService {
         this(strategyMapper, prizeMapper, armory, PreDrawRuleChain.defaults(armory));
     }
 
-    @Autowired
     LotteryService(LotteryStrategyMapper strategyMapper, LotteryPrizeMapper prizeMapper,
                    StrategyArmory armory, PreDrawRuleChain preDrawChain) {
+        this(strategyMapper, prizeMapper, armory, preDrawChain, RuleTreeEngine.defaults(prizeMapper));
+    }
+
+    @Autowired
+    LotteryService(LotteryStrategyMapper strategyMapper, LotteryPrizeMapper prizeMapper,
+                   StrategyArmory armory, PreDrawRuleChain preDrawChain, RuleTreeEngine ruleTree) {
         this.strategyMapper = strategyMapper;
         this.prizeMapper = prizeMapper;
         this.armory = armory;
         this.preDrawChain = preDrawChain;
+        this.ruleTree = ruleTree;
     }
 
     @Transactional(readOnly = true)
@@ -94,12 +101,7 @@ public class LotteryService {
                 throw new IllegalStateException("前置规则未结束");
         }
 
-        // 所有档位共用解锁判断，库存仍由抽奖事务统一扣减。
-        LotteryPrize candidate = context.candidatePrize();
-        if (historyCount < candidate.getUnlockCount()) {
-            return new LotteryRuleResult(candidate, fallback, fallback, ResultReason.NOT_UNLOCKED);
-        }
-        return new LotteryRuleResult(candidate, candidate, fallback, ResultReason.NORMAL);
+        return ruleTree.evaluate(strategyId, context.candidatePrize(), fallback, historyCount);
     }
 
     private LotteryPrize requireFallbackPrize(LotteryStrategy strategy, List<LotteryPrize> prizes) {
